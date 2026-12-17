@@ -94,6 +94,13 @@ Freelens will not overwrite an installed extension of the same version; for a re
 either bump the version (`pnpm pack:dev`) or replace `dist/` inside
 `~/Library/Application Support/Freelens/extensions/<id>/<version>-<hash>/dist/`.
 
+## Releasing
+
+Publishing happens only in `.github/workflows/release.yaml`, triggered by a `v<version>` tag, using
+npm OIDC trusted publishing (`id-token: write`, no `NPM_TOKEN` anywhere). Keep it that way: do not
+add npm secrets, a `registry-url` with an auth token, or a manual `npm publish` step. The workflow
+file name is part of the trusted-publisher configuration on npm, so renaming it breaks releases.
+
 ## Security
 
 Never commit a Rancher URL of a real deployment, a login, a password, a token, a kubeconfig or a

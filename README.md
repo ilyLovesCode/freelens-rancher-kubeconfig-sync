@@ -134,12 +134,24 @@ and install that file, as above. `pnpm pack:dev` additionally bumps the prerelea
 node tools/rancher-sync.mjs --url https://rancher.example.com --user me --password secret --out ./kubeconfigs
 ```
 
-Releases are published to npm by `.github/workflows/release.yaml` on a `v*` tag:
+## Releasing
+
+Publishing runs entirely on GitHub: no npm token lives on any machine, and no one publishes from
+a laptop. Push a tag named after the version and `.github/workflows/release.yaml` builds it and
+sends it to npm through OIDC trusted publishing, with provenance so the install can be traced back
+to that run:
 
 ```bash
-pnpm version patch
-git push --follow-tags
+pnpm version patch   # writes package.json, commits, and tags v<version>
+git push && git push --follow-tags
 ```
+
+The workflow refuses a tag that disagrees with the version in `package.json`.
+
+This needs the publisher registered once, in the npm UI: the package page → **Publishing → Trusted
+publishing → GitHub Actions**, with repository `ilyLovesCode/freelens-rancher-kubeconfig-sync`,
+workflow `release.yaml`, and no environment. Until that entry exists, the workflow fails at
+`npm publish`.
 
 ## Credits
 

@@ -1,22 +1,33 @@
 name: Release
 
-# Publishes the package to npm when a `v*` tag is pushed, e.g.
+# Publishing happens here and nowhere else: push a tag whose name is the package
+# version, and the package goes to npm built from that tag.
 #
-#   pnpm version patch && git push --follow-tags
+#   pnpm version patch   # writes package.json, commits, tags v<version>
+#   git push && git push --follow-tags
 #
-# npm authenticates this workflow through OIDC trusted publishing, so no
-# NPM_TOKEN secret is used. The publisher must be registered on npm first:
-# the package's "Trusted Publisher" settings, GitHub Actions, with
-# repository `ilyLovesCode/freelens-rancher-kubeconfig-sync` and workflow
-# `release.yaml`. Until that exists, `npm publish --provenance` fails.
+# npm authenticates the workflow through OIDC trusted publishing, so no npm token
+# exists anywhere: not in repository secrets, not on any laptop. The publisher must
+# be registered on npm once (package page -> Publishing -> Trusted publishing ->
+# GitHub Actions, repository `ilyLovesCode/freelens-rancher-kubeconfig-sync`,
+# workflow `release.yaml`, no environment). The workflow name must stay
+# `release.yaml`: npm matches the publisher on it.
+#
+# `workflow_dispatch` republishes the HEAD of the selected ref, which is how to
+# retry after fixing the trusted-publisher configuration without minting a tag.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
   id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -33,10 +44,28 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The published package is only `dist/`, so the bundle has to exist
-      # before packing. The registry comes from `publishConfig` in package.json.
+      # A tag that disagrees with package.json would either fail on npm or publish
+      # a version whose name is a lie, so refuse before building anything. On a
+      # manual run there is no tag to compare against, which is the one case where
+      # package.json alone decides.
+      - name: Check the tag against package.json
+        if: github.event_name == 'push'
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+
+      # The published package is only `dist/`, so the bundle has to exist before
+      # packing. The registry comes from `publishConfig` in package.json.
       - run: pnpm build
 
-      # No auth token: OIDC trusted publishing, which is also what makes the
-      # provenance attestation possible.
+      - name: Show what would be published
+        run: npm pack --dry-run
+
+      # `--access public` is required: a scoped package defaults to private, which
+      # a free plan cannot have. `--provenance` is what makes the install
+      # verifiable back to this run, and it needs the OIDC token above.
       - run: npm publish --provenance --access public
