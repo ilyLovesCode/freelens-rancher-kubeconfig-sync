@@ -1,0 +1,42 @@
+name: Release
+
+# Publishes the package to npm when a `v*` tag is pushed, e.g.
+#
+#   pnpm version patch && git push --follow-tags
+#
+# npm authenticates this workflow through OIDC trusted publishing, so no
+# NPM_TOKEN secret is used. The publisher must be registered on npm first:
+# the package's "Trusted Publisher" settings, GitHub Actions, with
+# repository `ilyLovesCode/freelens-rancher-kubeconfig-sync` and workflow
+# `release.yaml`. Until that exists, `npm publish --provenance` fails.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The published package is only `dist/`, so the bundle has to exist
+      # before packing. The registry comes from `publishConfig` in package.json.
+      - run: pnpm build
+
+      # No auth token: OIDC trusted publishing, which is also what makes the
+      # provenance attestation possible.
+      - run: npm publish --provenance --access public

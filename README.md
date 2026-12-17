@@ -1,0 +1,150 @@
+# Freelens Rancher kubeconfig sync
+
+`@ilylovescode/freelens-rancher-kubeconfig-sync`
+
+A [Freelens](https://github.com/freelensapp/freelens) extension that downloads the kubeconfig of every downstream Kubernetes cluster your Rancher account can reach and registers them in the Freelens catalog. One Rancher URL, a login and a password are enough — no API token to mint, and no cluster to add by hand.
+
+![CI](https://github.com/ilyLovesCode/freelens-rancher-kubeconfig-sync/actions/workflows/ci.yaml/badge.svg)
+
+## What it does
+
+1. You add a Rancher instance in the extension's preferences: URL, login, password.
+2. The extension logs in through Rancher's public API and lists the clusters where your account holds a role (`GET /v3/clusters?listMembers=true`, downstream clusters only).
+3. For each cluster it reads the cluster resource and calls the kubeconfig action Rancher advertises on it, so the exact path may differ between Rancher versions without breaking anything.
+4. Each kubeconfig is written to the extension's own folder (mode `0600`) and registered as a Freelens Kubernetes cluster.
+5. The preferences page shows one row per Rancher: login, URL, how many kubeconfigs it contributed, when it was last synced, and any errors. **Sync** refreshes one row, **Sync all** refreshes every row.
+
+Clusters appear in the catalog named `<cluster name> @ <rancher host>`, so the sidebar says where each one came from.
+
+## Requirements
+
+- Freelens `^2.0.0`.
+- A Rancher 2.x whose API you can reach from your machine.
+- An account that can log in with a username and password, either local or from a configured directory provider (Active Directory, LDAP, Keycloak, and so on).
+
+## Install
+
+**From npm.** In Freelens open Preferences → Extensions → Install, paste the package name and install:
+
+```text
+@ilylovescode/freelens-rancher-kubeconfig-sync
+```
+
+**From a file**, when the machine cannot reach npm:
+
+```bash
+npm pack @ilylovescode/freelens-rancher-kubeconfig-sync
+```
+
+then point the same install page at the resulting `.tgz`. If your network needs a mirror instead of `registry.npmjs.org`, set it in Preferences under _Extension install registry_.
+
+Restart Freelens after installing.
+
+## Configure
+
+Preferences → **Rancher**. Fill in _Rancher URL_, _login_ and _password_, then press **Add a Rancher**. The row is added and synced immediately, so a wrong URL or password shows up on the spot rather than at the next start.
+
+- Use the **`https://`** URL. Rancher serves this API over TLS; an `http://` address usually just times out, and the error says so.
+- For a directory account the login works as `DOMAIN\user` too, if your Rancher expects the domain prefix.
+- **Edit** changes a row's URL or login without minting a new id, so the stored password survives the correction. **Password** replaces the password. Both sync the row right away.
+- A second Rancher — or the same Rancher under a second account — is just another row.
+
+## Multiple Ranchers
+
+Each row is one instance and one account, identified by an id created when the row was added. Editing the URL or login never orphans the password and never duplicates the clusters.
+
+A cluster id and a cluster name are unique only _within_ one Rancher, so both are namespaced by that id:
+
+| Thing                | Name                                    |
+| -------------------- | --------------------------------------- |
+| catalog entry uid    | `<serverId>--<clusterId>`               |
+| kubeconfig file      | `<serverId>--<cluster name>.kubeconfig` |
+| catalog display name | `<cluster name> @ <rancher host>`       |
+
+Without the namespacing, a second instance holding a cluster called `prod` would overwrite the first one's `prod`.
+
+Every row syncs independently: one unreachable Rancher does not cost you the others, and its failures are reported under its own host name. A failed login leaves the clusters that are already registered in place, because their kubeconfigs carry their own credentials.
+
+## What it does to your clusters
+
+Nothing. The extension only ever reads:
+
+- `GET /v3-public/authProviders` and `POST …?action=login` on Rancher's public API,
+- `GET /v3/clusters` and `GET /v3/clusters/<id>` on Rancher's management API,
+- one `POST` of the cluster's advertised kubeconfig action.
+
+It sends no `PUT`, `PATCH` or `DELETE` anywhere, and it never talks to a downstream cluster's API server at all — it only stores the kubeconfig that lets you. Two side effects are worth knowing about, because they are real state:
+
+- Rancher mints an access key behind the kubeconfig it generates, as it does for `kubectl` download in its own UI. Revoking it is a Rancher administration task.
+- Locally it writes files into the extension's own folder and adds catalog entries in Freelens. Removing the extension or a row removes those entries.
+
+## Authentication
+
+Username and password only, and deliberately so. The extension logs in through the _unauthenticated_ public API (`POST /v3-public/<provider>?action=login`), which returns a short-lived Rancher session token used for the rest of that sync. No long-lived secret is ever stored.
+
+Rancher does not say which provider owns an account, and a wrong provider answers with the same generic `401 authentication failed`. The extension therefore offers the credentials to each enabled provider that advertises a login action, starting with the local one, and only reports failure after all of them refused — which is what makes Active Directory accounts work without any configuration.
+
+There is no token field. The authenticated `/v3/token` endpoint cannot bootstrap a session (it rejects the very request that would create the credentials it demands), and a hand-made API key would add a secret to rotate and a scope to get wrong.
+
+## Where the data lives
+
+| Data                                   | Location                                                          | Encrypted |
+| -------------------------------------- | ----------------------------------------------------------------- | --------- |
+| Rancher URLs and logins, sync statuses | `extension-store/@ilylovescode/freelens-rancher-kubeconfig-sync/` | no        |
+| Passwords, one entry per server id     | `extension-credentials/` (the OS keychain)                        | yes       |
+| Kubeconfigs                            | the extension's own file folder (`kubeconfigs/`), mode `0600`     | no        |
+
+The login is kept in the plain config, not in the keychain: it is not a secret, and the list has to show it on every row without waiting on an asynchronous keychain read. On a shared machine, keep that in mind. Passwords never leave the keychain, and each password is stored under a key that names its own server id, so a password can only ever be sent to the Rancher it belongs to.
+
+## Troubleshooting
+
+**`Cannot reach <url>` with `UND_ERR_CONNECT_TIMEOUT`** — almost always `http://` where Rancher speaks `https://`. Edit the row and use the HTTPS URL.
+
+**Certificate errors** — the extension verifies certificates through Electron, which uses the operating system trust store. For Rancher behind an internal CA, install that root CA into the system keychain (macOS: Keychain Access, or `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain <root-ca.pem>`). There is no "ignore certificate errors" option, on purpose.
+
+**`Rancher rejected the credentials for user "…"`** — lists the providers it tried. If the list is empty, no auth provider on that instance accepts username/password. If your directory needs a domain, try `DOMAIN\user`.
+
+**`None of the enabled Rancher auth providers …`** — the instance has username/password login switched off (SSO-only). Use its own login flow; this extension cannot help there.
+
+**`No downstream clusters are accessible to this Rancher account.`** — login worked, but `listMembers=true` returned nothing: the account holds no role on a downstream cluster.
+
+**A single cluster fails while the others work** — the per-cluster error is reported on its own, and the rest still register. Rancher refuses to generate a kubeconfig for a cluster the account may list but has no `generateKubeconfig` permission on.
+
+## Development
+
+```bash
+pnpm install
+pnpm lint:check      # Biome
+pnpm type:check      # tsc, one program per runtime environment
+pnpm test:unit       # Vitest
+pnpm build           # vite: dist/main.js + dist/renderer.js
+```
+
+To try a build against your own Freelens without publishing:
+
+```bash
+pnpm pack            # writes a .tgz
+```
+
+and install that file, as above. `pnpm pack:dev` additionally bumps the prerelease version so Freelens accepts the new build over an installed one.
+
+`tools/rancher-sync.mjs` is a standalone CLI that runs the same Rancher flow outside Freelens, which is the quickest way to tell an extension problem from an API or network problem:
+
+```bash
+node tools/rancher-sync.mjs --url https://rancher.example.com --user me --password secret --out ./kubeconfigs
+```
+
+Releases are published to npm by `.github/workflows/release.yaml` on a `v*` tag:
+
+```bash
+pnpm version patch
+git push --follow-tags
+```
+
+## Credits
+
+Built on [freelens-example-extension](https://github.com/freelensapp/freelens-example-extension); the project scaffolding and the Vite build tooling come from it. The Rancher client, the sync, the catalog integration and the preferences UI are this project's own.
+
+## License
+
+MIT — see [LICENSE](LICENSE), which carries both the Freelens Authors notice for the template-derived parts and this project's notice.
