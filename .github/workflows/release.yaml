@@ -35,6 +35,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # TEMPORARY DIAGNOSTIC. npm rejected the identity with `OIDC permission denied
+      # for this action`, which can only mean one of the claims below disagrees with
+      # the trusted-publisher entry on the package page. Remove once publishing works.
+      - name: Dump OIDC claims
+        run: |
+          decode() {
+            curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | node -e '
+              let raw = "";
+              process.stdin.on("data", (c) => (raw += c));
+              process.stdin.on("end", () => {
+                const claims = JSON.parse(raw).value.split(".")[1];
+                console.log(JSON.stringify(JSON.parse(Buffer.from(claims, "base64url")), null, 2));
+              });'
+          }
+          echo "== audience=https://registry.npmjs.org/"
+          decode "https://registry.npmjs.org/"
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
