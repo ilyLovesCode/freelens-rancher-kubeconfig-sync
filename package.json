@@ -1,6 +1,6 @@
 {
   "name": "@ilylovescode/freelens-rancher-kubeconfig-sync",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Freelens extension that downloads every Rancher downstream-cluster kubeconfig available to your account and registers them as clusters.",
   "repository": {
     "type": "git",
