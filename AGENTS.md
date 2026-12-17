@@ -64,8 +64,23 @@ server: the extension must stay read-only with respect to the clusters. Downstre
 the ones whose id starts with `c-`; Rancher's own `local` cluster is excluded.
 
 **Cluster identity is namespaced by server id.** A cluster id and name are unique only inside one
-Rancher, hence `clusterUid(serverId, clusterId)` and `kubeconfigFileName(serverId, name)`. Dropping
-the prefix makes a second Rancher overwrite the first's clusters.
+Rancher, hence `clusterUidSeed(serverId, clusterId)` and `kubeconfigFileName(serverId, name)`.
+Dropping the prefix makes a second Rancher overwrite the first's clusters.
+
+**The catalog uid must be 32 hex characters.** Freelens uses it as a cluster's identity in the
+cluster window's id, in the record it writes to its own cluster store, and in the names of the
+per-cluster files it creates under `proxy-kubeconfigs/` — where it truncates the id at its last dot.
+Locally added clusters get an md5 hex id from the host; passing a raw `host.example.com--c-xxxx`
+through leaves a dotted identity and a cluster page that renders empty. `clusterUid()` in
+`src/main/catalog.ts` hashes the seed (node `crypto`, so the hash lives in main, never in
+`src/common/`, which the renderer also bundles). Keep the human form in `metadata.name` and the
+labels.
+
+**Freelens does not unregister a catalog cluster that a source stops publishing.** Entries for uids
+we no longer publish stay in `lens-cluster-store.json` as ghosts, and no extension API removes them.
+Renaming a uid is therefore a user-visible migration: say so, and tell the user to remove the old
+rows from the cluster list. The extension does prune its own stale kubeconfig files
+(`pruneKubeconfigs`), because those carry live access keys.
 
 **Login is provider-guessing by necessity.** Rancher will not say which provider owns an account
 and answers a wrong provider with the same generic `401 authentication failed`, so `login()` tries

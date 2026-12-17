@@ -177,8 +177,19 @@ export function clusterDisplayName(clusterName: string, host: string): string {
   return `${clusterName} @ ${host}`;
 }
 
-/** Catalog uid, namespaced for the same reason as the display name. */
-export function clusterUid(serverId: string, clusterId: string): string {
+/**
+ * The string a cluster's catalog uid is hashed from: namespaced by server for the
+ * same reason as the display name, so that two Ranchers handing out the same
+ * cluster id stay two clusters.
+ *
+ * It is a seed, never an id. Freelens uses the uid as a cluster's identity in
+ * window URLs, in `lens-cluster-store.json` and in per-cluster file names, and it
+ * truncates an id at its last dot when it derives those names — a host name does
+ * not survive that. `catalog.ts` therefore hashes this to the hex form Freelens
+ * gives its own clusters. Kept apart from the hash so the namespacing rule can be
+ * read and tested on its own.
+ */
+export function clusterUidSeed(serverId: string, clusterId: string): string {
   return `${serverId}--${clusterId}`;
 }
 

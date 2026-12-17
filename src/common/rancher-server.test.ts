@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clusterDisplayName,
-  clusterUid,
+  clusterUidSeed,
   createServerId,
   formatLastSync,
   kubeconfigFileName,
@@ -123,7 +123,7 @@ describe("namespacing across Ranchers", () => {
   it("keeps uids apart when both Ranchers use the same cluster id", () => {
     // Rancher generates cluster ids, so two instances are free to hand out one
     // that looks alike; without the prefix the second would overwrite the first.
-    expect(clusterUid(prod.id, "c-7fvlw")).not.toBe(clusterUid(staging.id, "c-7fvlw"));
+    expect(clusterUidSeed(prod.id, "c-7fvlw")).not.toBe(clusterUidSeed(staging.id, "c-7fvlw"));
   });
 
   it("keeps kubeconfig files apart when both Ranchers name a cluster alike", () => {

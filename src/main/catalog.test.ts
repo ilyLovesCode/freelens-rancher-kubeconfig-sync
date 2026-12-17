@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { kubeconfigFileName } from "../common/rancher-server";
-import { buildClusterEntity } from "./catalog";
+import { buildClusterEntity, clusterUid } from "./catalog";
 
 import type { RancherServer } from "../common/rancher-server";
 
@@ -34,6 +34,17 @@ function entityFor(server: RancherServer, cluster = { id: "c-7fvlw", name: "inte
 }
 
 describe("buildClusterEntity", () => {
+  it("hashes the uid to the id shape Freelens uses for its own clusters", () => {
+    // Freelens uses the uid as a cluster's identity in window URLs, in its cluster
+    // store and in file names it derives by truncating at the last dot, so the host
+    // name of a Rancher must not appear in it. See `clusterUid`.
+    const uid = entityFor(first).metadata.uid;
+
+    expect(uid).toMatch(/^[a-f0-9]{32}$/);
+    expect(uid).toBe(clusterUid(first.id, "c-7fvlw"));
+    expect(clusterUid(first.id, "c-7fvlw")).toBe(clusterUid(first.id, "c-7fvlw"));
+  });
+
   it("namespaces the uid by server, so a second Rancher cannot overwrite the first", () => {
     // Cluster ids come from Rancher and are unique only inside one instance, so
     // two Ranchers can hand out the same one. Without the prefix the catalog
@@ -41,8 +52,12 @@ describe("buildClusterEntity", () => {
     const a = entityFor(first);
     const b = entityFor(second);
 
-    expect(a.metadata.uid).toBe(`${first.id}--c-7fvlw`);
     expect(a.metadata.uid).not.toBe(b.metadata.uid);
+    expect(clusterUid(first.id, "c-7fvlw")).not.toBe(clusterUid(second.id, "c-7fvlw"));
+  });
+
+  it("keeps two clusters of one Rancher apart", () => {
+    expect(clusterUid(first.id, "c-7fvlw")).not.toBe(clusterUid(first.id, "c-7fvlx"));
   });
 
   it("namespaces the kubeconfig file for the same reason", () => {

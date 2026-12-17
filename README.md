@@ -110,6 +110,8 @@ The login is kept in the plain config, not in the keychain: it is not a secret, 
 
 **A single cluster fails while the others work** — the per-cluster error is reported on its own, and the rest still register. Rancher refuses to generate a kubeconfig for a cluster the account may list but has no `generateKubeconfig` permission on.
 
+**Clusters from an older version of this extension stay in the list after an upgrade** — earlier versions registered each cluster under an id that carried the Rancher host name (`rancher.example.com--c-abcde`), while Freelens identifies a cluster by a 32-character hash and passes its own ids that way to the cluster page and to the files it derives from them. A cluster opened under such an id showed an empty page. Clusters are now registered the same way Freelens registers a manually added one, so upgrading leaves the old rows behind: Freelens does not unregister a cluster an extension stops publishing, and no extension can. Remove the old rows from the cluster list by hand (right-click a cluster → Remove); they are the ones whose name still carries the Rancher host, and nothing else is affected. Sync again to get the working set.
+
 ## Development
 
 ```bash

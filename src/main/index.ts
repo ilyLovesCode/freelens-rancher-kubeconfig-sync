@@ -5,10 +5,16 @@
 
 import { Common, Main } from "@freelensapp/extensions";
 import { observable, reaction } from "mobx";
-import { createServerId, kubeconfigFileName, normalizeRancherUrl, rancherHost } from "../common/rancher-server";
+import {
+  createServerId,
+  kubeconfigFileName,
+  normalizeRancherUrl,
+  rancherHost,
+  safeFileNamePart,
+} from "../common/rancher-server";
 import { RancherStore } from "../common/store";
 import { buildClusterEntity } from "./catalog";
-import { getCurrentContext, writeKubeconfig } from "./kubeconfig";
+import { getCurrentContext, pruneKubeconfigs, writeKubeconfig } from "./kubeconfig";
 import { generateKubeconfig, listClusters, login, RancherLoginError } from "./rancher-api";
 
 import type { IReactionDisposer } from "mobx";
@@ -178,6 +184,21 @@ export default class RancherMain extends Main.LensExtension {
 
     this.entities.set(serverId, entities);
     this.rebuildCatalog();
+
+    // Only a clean run may delete anything: with a cluster missing from this
+    // server's list the files still on disk are the ones that keep working
+    // clusters reachable, and a kubeconfig nobody is asking about is cheaper to
+    // leave behind than a cluster the user cannot open.
+    if (errors.length === 0) {
+      const keep = entities.map((entity) => entity.spec.kubeconfigPath);
+
+      try {
+        await pruneKubeconfigs(fileFolder, `${safeFileNamePart(serverId)}--`, keep);
+      } catch (error) {
+        // Stale files are a hygiene problem, not a failed sync.
+        Common.logger.warn("Could not remove stale Rancher kubeconfigs", error);
+      }
+    }
 
     return this.record(server, { count: entities.length, errors });
   }
