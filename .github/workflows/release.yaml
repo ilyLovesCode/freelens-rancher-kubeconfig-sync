@@ -13,6 +13,13 @@ name: Release
 # workflow `release.yaml`, no environment). The workflow name must stay
 # `release.yaml`: npm matches the publisher on it.
 #
+# The publisher must also have `npm publish` under "Allowed actions". A publisher
+# created after 2026-09-03 gets only `npm stage publish` by default, and a plain
+# `npm publish` from CI is then rejected with `403 OIDC permission denied for this
+# action` even though every claim matches. Staged publishing would be the stricter
+# alternative, but it needs a maintainer to approve each release with 2FA, which is
+# exactly the manual step this workflow exists to remove.
+#
 # `workflow_dispatch` republishes the HEAD of the selected ref, which is how to
 # retry after fixing the trusted-publisher configuration without minting a tag.
 
@@ -34,24 +41,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      # TEMPORARY DIAGNOSTIC. npm rejected the identity with `OIDC permission denied
-      # for this action`, which can only mean one of the claims below disagrees with
-      # the trusted-publisher entry on the package page. Remove once publishing works.
-      - name: Dump OIDC claims
-        run: |
-          decode() {
-            curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | node -e '
-              let raw = "";
-              process.stdin.on("data", (c) => (raw += c));
-              process.stdin.on("end", () => {
-                const claims = JSON.parse(raw).value.split(".")[1];
-                console.log(JSON.stringify(JSON.parse(Buffer.from(claims, "base64url")), null, 2));
-              });'
-          }
-          echo "== audience=https://registry.npmjs.org/"
-          decode "https://registry.npmjs.org/"
 
       - uses: pnpm/action-setup@v4
 
