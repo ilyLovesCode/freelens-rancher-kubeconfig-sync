@@ -96,10 +96,17 @@ either bump the version (`pnpm pack:dev`) or replace `dist/` inside
 
 ## Releasing
 
-Publishing happens only in `.github/workflows/release.yaml`, triggered by a `v<version>` tag, using
-npm OIDC trusted publishing (`id-token: write`, no `NPM_TOKEN` anywhere). Keep it that way: do not
-add npm secrets, a `registry-url` with an auth token, or a manual `npm publish` step. The workflow
-file name is part of the trusted-publisher configuration on npm, so renaming it breaks releases.
+Building and staging a release happens only in `.github/workflows/release.yaml`, triggered by a
+`v<version>` tag, using npm OIDC trusted publishing (`id-token: write`, no `NPM_TOKEN` anywhere).
+Keep it that way: do not add npm secrets, a `registry-url` with an auth token, or a manual
+`npm publish` step. The workflow file name is part of the trusted-publisher configuration on npm,
+so renaming it breaks releases.
+
+The workflow stages the build (`npm stage publish`) and does not publish it: a maintainer approves
+the staged version with 2FA. Keep the trusted publisher at its default `npm stage publish`
+permission and do not enable `npm publish` for it, and do not try to automate the approval — npm
+requires interactive authentication for `npm stage approve`, so a release legitimately ends as a
+green run plus a pending staged version.
 
 ## Security
 

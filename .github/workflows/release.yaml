@@ -1,10 +1,10 @@
 name: Release
 
-# Publishing happens here and nowhere else: push a tag whose name is the package
-# version, and the package goes to npm built from that tag.
+# Building and staging a release happens here and nowhere else: push a tag whose name
+# is the package version, and the package is built from that tag and staged on npm.
 #
 #   pnpm version patch   # writes package.json, commits, tags v<version>
-#   git push && git push --follow-tags
+#   git push && git push origin v<version>   # push the tag explicitly
 #
 # npm authenticates the workflow through OIDC trusted publishing, so no npm token
 # exists anywhere: not in repository secrets, not on any laptop. The publisher must
@@ -13,15 +13,17 @@ name: Release
 # workflow `release.yaml`, no environment). The workflow name must stay
 # `release.yaml`: npm matches the publisher on it.
 #
-# The publisher must also have `npm publish` under "Allowed actions". A publisher
-# created after 2026-09-03 gets only `npm stage publish` by default, and a plain
-# `npm publish` from CI is then rejected with `403 OIDC permission denied for this
-# action` even though every claim matches. Staged publishing would be the stricter
-# alternative, but it needs a maintainer to approve each release with 2FA, which is
-# exactly the manual step this workflow exists to remove.
+# The build is *staged*, not published: `npm stage publish` puts the tarball in npm's
+# staging area and a maintainer then approves it with 2FA, which is what makes it
+# live. The trusted publisher is deliberately left with only `npm stage publish` under
+# "Allowed actions" (the default for publishers created after 2026-09-03); enabling
+# `npm publish` instead would let a compromised workflow ship a version to everyone
+# with no human in the loop. Approval cannot be automated: the `stage` subcommands
+# other than `stage publish` require interactive authentication, so the pipeline ends
+# at the staged version and the run prints how to approve it.
 #
-# `workflow_dispatch` republishes the HEAD of the selected ref, which is how to
-# retry after fixing the trusted-publisher configuration without minting a tag.
+# `workflow_dispatch` restages the HEAD of the selected ref, which is how to retry
+# after fixing the trusted-publisher configuration without minting a new tag.
 
 on:
   push:
@@ -72,7 +74,23 @@ jobs:
       - name: Show what would be published
         run: npm pack --dry-run
 
-      # `--access public` is required: a scoped package defaults to private, which
-      # a free plan cannot have. `--provenance` is what makes the install
-      # verifiable back to this run, and it needs the OIDC token above.
-      - run: npm publish --provenance --access public
+      # `access: public` comes from `publishConfig` in package.json: a scoped package
+      # defaults to private, which a free plan cannot have. Provenance is generated
+      # automatically for a public package published over OIDC from a public
+      # repository, so neither flag is needed here.
+      - name: Stage the package for approval
+        run: |
+          set -o pipefail
+          npm stage publish 2>&1 | tee /tmp/stage.log
+
+      # A green run no longer means "released", so say what is left instead of
+      # leaving the stage id to be dug out of the log.
+      - name: Show how to make the staged version live
+        run: |
+          stage_id="$(grep -Eo '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' /tmp/stage.log | head -n 1 || true)"
+          echo "::notice::Version is staged on npm, not published. Approve it with 2FA to make it live."
+          if [ -n "$stage_id" ]; then
+            echo "npm stage approve $stage_id"
+          else
+            echo "Stage id was not found in the output; find the version under Staged Packages in your npm account settings."
+          fi

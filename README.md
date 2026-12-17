@@ -136,22 +136,31 @@ node tools/rancher-sync.mjs --url https://rancher.example.com --user me --passwo
 
 ## Releasing
 
-Publishing runs entirely on GitHub: no npm token lives on any machine, and no one publishes from
-a laptop. Push a tag named after the version and `.github/workflows/release.yaml` builds it and
-sends it to npm through OIDC trusted publishing, with provenance so the install can be traced back
-to that run:
+Building and staging a release runs entirely on GitHub: no npm token lives on any machine, and no
+release tarball is ever built on a laptop. Push a tag named after the version and
+`.github/workflows/release.yaml` builds it and stages it on npm through OIDC trusted publishing,
+with provenance so the install can be traced back to that run:
 
 ```bash
-pnpm version patch   # writes package.json, commits, and tags v<version>
-git push && git push --follow-tags
+pnpm version patch                 # writes package.json, commits, and tags v<version>
+git push && git push origin v<version>
 ```
 
 The workflow refuses a tag that disagrees with the version in `package.json`.
 
+The tag has to be pushed by name: `git push --follow-tags` only pushes annotated tags, and a
+lightweight tag silently never reaches the remote, so no release is triggered.
+
+Staging is not publishing. `npm stage publish` puts the build in npm's staging area, and a
+maintainer then approves it with 2FA — on npmjs.com under **Staged Packages**, or with
+`npm stage approve <stage-id>`, which the run prints. Until it is approved, the version is not
+available to anyone. The approval step cannot move into CI: npm requires interactive
+authentication for it, so the human in the loop is deliberate, not an oversight.
+
 This needs the publisher registered once, in the npm UI: the package page → **Publishing → Trusted
 publishing → GitHub Actions**, with repository `ilyLovesCode/freelens-rancher-kubeconfig-sync`,
-workflow `release.yaml`, and no environment. Until that entry exists, the workflow fails at
-`npm publish`.
+workflow `release.yaml`, and no environment. Leave its "Allowed actions" at the default `npm stage
+publish`. Until that entry exists, the workflow fails at `npm stage publish`.
 
 ## Credits
 
