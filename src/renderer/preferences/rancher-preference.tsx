@@ -7,6 +7,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useState } from "react";
 import {
+  caFileLabel,
   createServerId,
   formatLastSync,
   normalizeRancherUrl,
@@ -44,6 +45,7 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
   const [url, setUrl] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [caFile, setCaFile] = useState("");
   const [formError, setFormError] = useState<string | undefined>();
   const [secretWarning, setSecretWarning] = useState<string | undefined>();
   const [summary, setSummary] = useState<RancherSyncResult | undefined>();
@@ -54,6 +56,7 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
   const [editingServerFor, setEditingServerFor] = useState<string | undefined>();
   const [editUrl, setEditUrl] = useState("");
   const [editLogin, setEditLogin] = useState("");
+  const [editCaFile, setEditCaFile] = useState("");
 
   const servers = store.servers;
 
@@ -130,7 +133,13 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
       return;
     }
 
-    const server: RancherServer = { id: createServerId(normalized), url: normalized, username: login };
+    const trimmedCaFile = caFile.trim();
+    const server: RancherServer = {
+      id: createServerId(normalized),
+      url: normalized,
+      username: login,
+      ...(trimmedCaFile ? { caFile: trimmedCaFile } : {}),
+    };
 
     setFormError(undefined);
     setSummary(undefined);
@@ -149,6 +158,7 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
     setUrl("");
     setUsername("");
     setPassword("");
+    setCaFile("");
 
     markBusy(server.id, true);
 
@@ -194,14 +204,24 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
     }
 
     setFormError(undefined);
-    store.updateServer(server.id, { url: normalized, username: login });
+
+    const trimmedCaFile = editCaFile.trim();
+
+    store.updateServer(server.id, { url: normalized, username: login, caFile: trimmedCaFile });
     setEditingServerFor(undefined);
 
     // The row is only correct once it has been fetched again under the new address.
     markBusy(server.id, true);
 
     try {
-      await collect(() => syncServer({ ...server, url: normalized, username: login }));
+      await collect(() =>
+        syncServer({
+          ...server,
+          url: normalized,
+          username: login,
+          ...(trimmedCaFile ? { caFile: trimmedCaFile } : {}),
+        }),
+      );
     } finally {
       markBusy(server.id, false);
     }
@@ -281,6 +301,12 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
                     : "not synced yet"}
                 </span>
 
+                {caFileLabel(server.caFile) && (
+                  <span style={styles.caLabel} title={server.caFile}>
+                    CA: {caFileLabel(server.caFile)}
+                  </span>
+                )}
+
                 {/* `plain` rather than the default look: the host's Button has no
                     size prop, and row actions should read as secondary to
                     "Sync all". */}
@@ -299,6 +325,7 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
                     setEditingServerFor(editingServerFor === server.id ? undefined : server.id);
                     setEditUrl(server.url);
                     setEditLogin(server.username);
+                    setEditCaFile(server.caFile ?? "");
                     setFormError(undefined);
                   }}
                 >
@@ -343,6 +370,23 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
                       placeholder="Rancher login"
                       onChange={(value) => setEditLogin(value)}
                     />
+                  </div>
+
+                  <div style={styles.field}>
+                    <label style={styles.label} htmlFor={`rancher-edit-ca-${server.id}`}>
+                      CA certificate file (optional)
+                    </label>
+                    <Renderer.Component.Input
+                      id={`rancher-edit-ca-${server.id}`}
+                      type="text"
+                      value={editCaFile}
+                      placeholder="/path/to/corporate-root.pem"
+                      onChange={(value) => setEditCaFile(value)}
+                    />
+                    <span style={styles.hint}>
+                      Trusted in addition to the system certificates, for an instance behind an internal CA. Clear to
+                      remove.
+                    </span>
                   </div>
 
                   {/* The password stays where it is: editing an address must not
@@ -446,6 +490,23 @@ export const RancherPreference = observer(({ syncAll, syncServer }: RancherPrefe
         />
       </div>
 
+      <div style={styles.field}>
+        <label style={styles.label} htmlFor="rancher-ca-file">
+          CA certificate file (optional)
+        </label>
+        <Renderer.Component.Input
+          id="rancher-ca-file"
+          type="text"
+          value={caFile}
+          placeholder="/path/to/corporate-root.pem"
+          onChange={(value) => setCaFile(value)}
+        />
+        <span style={styles.hint}>
+          Needed when this Rancher is served with a certificate from an internal authority. The file is trusted in
+          addition to the system certificates; nothing about verification is relaxed.
+        </span>
+      </div>
+
       <Renderer.Component.Button
         primary
         disabled={busyAll || busyIds.length > 0 || !url.trim() || !username.trim() || !password}
@@ -478,6 +539,8 @@ const styles = {
   url: { fontSize: "12px", opacity: 0.75, wordBreak: "break-all" },
   rowMeta: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "12px" },
   passwordRow: { display: "flex", alignItems: "center", gap: "8px" },
+  caLabel: { fontSize: "12px", opacity: 0.7, wordBreak: "break-all" },
+  hint: { fontSize: "11px", opacity: 0.65 },
   editForm: { display: "flex", flexDirection: "column", gap: "8px", alignSelf: "flex-start", width: "100%" },
   addTitle: { fontSize: "12px", fontWeight: 600 },
   divider: { height: 1, background: "rgba(128, 128, 128, 0.3)" },

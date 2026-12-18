@@ -32,6 +32,7 @@ entity). The preferences page has no component test; adding one needs
 | `src/main/rancher-api.ts`           | Rancher HTTP client: login, list clusters, generate kubeconfig                  |
 | `src/main/index.ts`                 | Extension entry: IPC sync handlers, catalog source, migration                   |
 | `src/main/catalog.ts`               | Builds the `KubernetesCluster` entity for one cluster                           |
+| `src/main/ca.ts`                    | Loads a row's extra CA file (PEM); adds trust, never relaxes verification       |
 | `src/main/kubeconfig.ts`            | Writes kubeconfig (mode 0600), reads `current-context`                          |
 | `src/renderer/preferences/`         | The Rancher preferences page (the extension's whole UI)                         |
 | `tools/rancher-sync.mjs`            | Standalone CLI for the same flow, for debugging outside Freelens                |
@@ -86,6 +87,8 @@ rows from the cluster list. The extension does prune its own stale kubeconfig fi
 and answers a wrong provider with the same generic `401 authentication failed`, so `login()` tries
 every enabled provider that advertises a `login` action, local first. That fallthrough is what
 makes Active Directory accounts work; do not "optimise" it into a single request.
+
+- Requests go through `Main.Util.fetch`, which is global `fetch` with a proxy dispatcher installed. Its TLS context is fixed when the process starts and **cannot take a per-request `ca`**, so a per-server CA file forces the `node:https` transport in `rancher-api.ts` (`call()` picks the transport on whether `ca` is set). That transport does not use the host's proxy dispatcher; keep it off the default path so a plain setup still honours the proxy. Certificates must only ever be _added_ to `tls.rootCertificates`, never replaced, and `rejectUnauthorized` must stay at its default.
 
 ## Build
 

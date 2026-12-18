@@ -13,6 +13,7 @@ import {
   safeFileNamePart,
 } from "../common/rancher-server";
 import { RancherStore } from "../common/store";
+import { caList, loadCaBundle } from "./ca";
 import { buildClusterEntity } from "./catalog";
 import { getCurrentContext, pruneKubeconfigs, writeKubeconfig } from "./kubeconfig";
 import { generateKubeconfig, listClusters, login, RancherLoginError } from "./rancher-api";
@@ -130,6 +131,25 @@ export default class RancherMain extends Main.LensExtension {
       return this.record(server, { count: this.registered(serverId), errors: ["This Rancher has no URL."] });
     }
 
+    // A CA file is loaded before anything is fetched, so a bad path is reported as
+    // itself rather than as a TLS failure against an unknown authority. The
+    // certificates are added to Node's own roots, never swapped for them, so this
+    // widens trust for one Rancher and relaxes verification for none.
+    let ca: string[] | undefined;
+
+    if (server.caFile?.trim()) {
+      try {
+        ca = caList(await loadCaBundle(server.caFile));
+      } catch (error) {
+        // As with a missing password, what is already registered keeps working: its
+        // kubeconfig is used by Freelens, not by this request path.
+        return this.record(server, {
+          count: this.registered(serverId),
+          errors: [error instanceof Error ? error.message : String(error)],
+        });
+      }
+    }
+
     const password = await this.store.getPassword(serverId).catch(() => undefined);
 
     if (!password) {
@@ -145,8 +165,8 @@ export default class RancherMain extends Main.LensExtension {
     try {
       // A Rancher session token is short-lived, so one is minted per sync instead
       // of being cached; the kubeconfigs it mints carry their own long-lived token.
-      token = await login(url, server.username, password);
-      clusters = await listClusters(url, token);
+      token = await login(url, server.username, password, ca);
+      clusters = await listClusters(url, token, ca);
     } catch (error) {
       // Reporting the reason through `errors` keeps it readable on the preferences
       // page, where a thrown error would arrive wrapped in an IPC message. What is
@@ -166,7 +186,7 @@ export default class RancherMain extends Main.LensExtension {
       const label = cluster.name || cluster.id;
 
       try {
-        const kubeconfigYaml = await generateKubeconfig(url, token, cluster.id);
+        const kubeconfigYaml = await generateKubeconfig(url, token, cluster.id, ca);
         const fileName = kubeconfigFileName(server.id, label);
         const kubeconfigPath = await writeKubeconfig(fileFolder, fileName, kubeconfigYaml);
         const contextName = getCurrentContext(kubeconfigYaml) || label;

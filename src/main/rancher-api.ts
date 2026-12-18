@@ -3,6 +3,8 @@
  * Licensed under MIT License. See LICENSE in the root directory for more information.
  */
 
+import { type RequestOptions as HttpRequestOptions, request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest, type RequestOptions } from "node:https";
 import { Main } from "@freelensapp/extensions";
 
 /**
@@ -76,12 +78,181 @@ function absoluteUrl(href: string, base: string): string {
 }
 
 /**
+ * A response reduced to what every caller here needs, so the two transports below
+ * can be interchangeable.
+ */
+interface RawResponse {
+  status: number;
+  statusText: string;
+  text: string;
+}
+
+/** How far the node transport will follow a redirect, matching fetch's own default. */
+const MAX_REDIRECTS = 5;
+
+/** Longest a single Rancher request may take before it is given up on. */
+const REQUEST_TIMEOUT_MS = 60_000;
+
+/**
+ * Performs a Rancher request through `node:https`/`node:http`.
+ *
+ * This exists only for the case where extra certificate authorities have to be
+ * trusted for one Rancher. The host's own request helper is global `fetch`, whose
+ * TLS context is fixed at startup and cannot take a per-request `ca`, so the only
+ * way to honour a per-server CA file is to do the TLS handshake ourselves.
+ *
+ * The tradeoff is that this path bypasses the proxy dispatcher the host installs on
+ * global `fetch`, which is why it is used only when a CA file is actually set.
+ */
+function nodeRequest(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  body: string | undefined,
+  ca: string[],
+  redirectsLeft: number,
+): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    let target: URL;
+
+    try {
+      target = new URL(url);
+    } catch {
+      reject(new Error(`Not a valid URL: ${url}`));
+
+      return;
+    }
+
+    const isHttps = target.protocol === "https:";
+    const payload = body === undefined ? undefined : Buffer.from(body, "utf8");
+    const options = {
+      method,
+      headers: payload ? { ...headers, "content-length": String(payload.byteLength) } : headers,
+      // `ca` exists on the TLS options, which only the https transport accepts.
+      ...(isHttps ? { ca } : {}),
+    } as RequestOptions;
+
+    const onResponse = (response: IncomingMessage): void => {
+      const location = response.headers.location;
+      const status = response.statusCode ?? 0;
+
+      // Drain before following, or the socket is left half-read.
+      response.resume();
+
+      if (location && status >= 300 && status < 400) {
+        if (redirectsLeft <= 0) {
+          reject(new Error(`Too many redirects reaching ${url}.`));
+
+          return;
+        }
+
+        const next = new URL(location, target).toString();
+        // Rancher answers its API without redirecting; this only covers a proxy
+        // that sends an http:// address to https://.
+        const followGet = status === 301 || status === 302 || status === 303;
+
+        nodeRequest(
+          next,
+          followGet ? "GET" : method,
+          headers,
+          followGet ? undefined : body,
+          ca,
+          redirectsLeft - 1,
+        ).then(resolve, reject);
+
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () =>
+        resolve({ status, statusText: response.statusMessage ?? "", text: Buffer.concat(chunks).toString("utf8") }),
+      );
+      response.on("error", reject);
+    };
+
+    // Not a conditional around one call: the two `request` overloads do not form a
+    // callable union.
+    const request = isHttps
+      ? httpsRequest(target, options, onResponse)
+      : httpRequest(target, options as HttpRequestOptions, onResponse);
+
+    request.setTimeout(REQUEST_TIMEOUT_MS, () =>
+      request.destroy(new Error(`Timed out after ${REQUEST_TIMEOUT_MS} ms.`)),
+    );
+    request.on("error", reject);
+
+    if (payload) {
+      request.write(payload);
+    }
+
+    request.end();
+  });
+}
+
+/**
+ * Drains a `Response` into the shared shape.
+ */
+async function rawFromFetch(response: Response): Promise<RawResponse> {
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    text: await response.text(),
+  };
+}
+
+/**
  * Performs a Rancher request, authenticating with a bearer token.
  *
  * Rancher accepts a token as `Authorization: Bearer <id>:<secret>` (equivalently
  * HTTP Basic over the pair); one form is enough, and password auth always yields
  * a token in that shape.
+ *
+ * `ca`, when given, is the list of trusted authorities for this request and moves
+ * it onto the node transport described above.
  */
+async function call(url: string, options: RequestInit = {}, token?: string, ca?: string[]): Promise<RancherResponse> {
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> | undefined),
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const method = options.method ?? "GET";
+  const body = typeof options.body === "string" ? options.body : undefined;
+
+  let raw: RawResponse;
+
+  try {
+    if (ca) {
+      raw = await nodeRequest(url, method, headers, body, ca, MAX_REDIRECTS);
+    } else {
+      raw = await rawFromFetch(await Main.Util.fetch(url, { ...options, headers }));
+    }
+  } catch (error) {
+    throw new Error(describeFetchFailure(url, error), { cause: error });
+  }
+
+  let json: unknown;
+
+  try {
+    json = JSON.parse(raw.text);
+  } catch {
+    json = undefined;
+  }
+
+  return {
+    ok: raw.status >= 200 && raw.status < 300,
+    status: raw.status,
+    statusText: raw.statusText,
+    text: raw.text,
+    json,
+  };
+}
+
 /** Hosts a plain-HTTP Rancher is plausible on; everything else has to be reached over TLS. */
 const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -131,40 +302,6 @@ function describeFetchFailure(url: string, error: unknown): string {
     : "";
 
   return `Cannot reach ${url}: ${details.join(" ")}.${hint}`;
-}
-
-async function call(url: string, options: RequestInit = {}, token?: string): Promise<RancherResponse> {
-  const headers: Record<string, string> = {
-    ...(options.headers as Record<string, string> | undefined),
-  };
-
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  let response: Response;
-
-  try {
-    response = await Main.Util.fetch(url, { ...options, headers });
-  } catch (error) {
-    throw new Error(describeFetchFailure(url, error), { cause: error });
-  }
-  const text = await response.text();
-  let json: unknown;
-
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = undefined;
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    statusText: response.statusText,
-    text,
-    json,
-  };
 }
 
 /**
@@ -235,10 +372,10 @@ function isCredentialRejection(status: number): boolean {
  * unauthenticated lookup and refuses every rejected login identically — so each
  * enabled provider is offered the credentials until one accepts them.
  */
-export async function login(rancherUrl: string, username: string, password: string): Promise<string> {
+export async function login(rancherUrl: string, username: string, password: string, ca?: string[]): Promise<string> {
   const base = baseUrl(rancherUrl);
   const providersUrl = `${base}/v3-public/authProviders`;
-  const providers = await call(providersUrl);
+  const providers = await call(providersUrl, {}, undefined, ca);
 
   if (!providers.ok) {
     throw new Error(
@@ -268,15 +405,20 @@ export async function login(rancherUrl: string, username: string, password: stri
 
     tried.push(provider.id);
 
-    const response = await call(loginUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username,
-        password,
-        description: "Freelens Rancher kubeconfig sync",
-      }),
-    });
+    const response = await call(
+      loginUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username,
+          password,
+          description: "Freelens Rancher kubeconfig sync",
+        }),
+      },
+      undefined,
+      ca,
+    );
 
     if (response.ok) {
       const token = (response.json as RancherLoginResponse | undefined)?.token;
@@ -323,9 +465,9 @@ export async function login(rancherUrl: string, username: string, password: stri
  * not something to add as a downstream kubeconfig, and generated cluster ids
  * always carry the `c-` prefix.
  */
-export async function listClusters(rancherUrl: string, token: string): Promise<RancherCluster[]> {
+export async function listClusters(rancherUrl: string, token: string, ca?: string[]): Promise<RancherCluster[]> {
   const url = `${baseUrl(rancherUrl)}/v3/clusters?listMembers=true`;
-  const response = await call(url, {}, token);
+  const response = await call(url, {}, token, ca);
 
   if (!response.ok) {
     throw new Error(`Cannot list Rancher clusters: ${describeFailure(url, response)}`);
@@ -362,11 +504,16 @@ function findKubeconfigAction(actions: Record<string, string> | undefined): stri
 /**
  * Generates the kubeconfig YAML for one downstream cluster.
  */
-export async function generateKubeconfig(rancherUrl: string, token: string, clusterId: string): Promise<string> {
+export async function generateKubeconfig(
+  rancherUrl: string,
+  token: string,
+  clusterId: string,
+  ca?: string[],
+): Promise<string> {
   const base = baseUrl(rancherUrl);
   const encodedId = encodeURIComponent(clusterId);
   const clusterUrl = `${base}/v3/clusters/${encodedId}`;
-  const clusterResponse = await call(clusterUrl, {}, token);
+  const clusterResponse = await call(clusterUrl, {}, token, ca);
 
   if (!clusterResponse.ok) {
     throw new Error(`Cannot read cluster ${clusterId}: ${describeFailure(clusterUrl, clusterResponse)}`);
@@ -383,6 +530,7 @@ export async function generateKubeconfig(rancherUrl: string, token: string, clus
       body: JSON.stringify({}),
     },
     token,
+    ca,
   );
 
   if (!response.ok) {

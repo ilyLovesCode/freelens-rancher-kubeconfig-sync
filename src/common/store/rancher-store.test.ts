@@ -105,6 +105,31 @@ describe("RancherStore lists", () => {
     expect(passwordCredentialKey(store.servers[0].id)).toBe(afterEdit);
   });
 
+  /**
+   * The CA file is edited on the same form as the URL, and it gates a request, so
+   * the two ways it can end up blank matter: a caller that knows nothing about the
+   * field must not clear it, while clearing it on the form must leave no empty
+   * string behind in the saved config.
+   */
+  it("sets, trims and clears the CA file of a row", () => {
+    const store = new RancherStore();
+
+    store.addServer(server);
+
+    store.updateServer(server.id, { url: server.url, username: server.username, caFile: "  /etc/ssl/corp.pem  " });
+
+    expect(store.findServer(server.id)?.caFile).toBe("/etc/ssl/corp.pem");
+
+    store.updateServer(server.id, { url: server.url, username: server.username });
+
+    expect(store.findServer(server.id)?.caFile).toBe("/etc/ssl/corp.pem");
+
+    store.updateServer(server.id, { url: server.url, username: server.username, caFile: "   " });
+
+    expect(store.findServer(server.id)).not.toHaveProperty("caFile");
+    expect(structuredClone(store.toJSON()).servers[0]).not.toHaveProperty("caFile");
+  });
+
   it("keeps one status per server, replacing the previous one", () => {
     const store = new RancherStore();
 

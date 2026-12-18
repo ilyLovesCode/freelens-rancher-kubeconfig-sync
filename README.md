@@ -48,6 +48,32 @@ Preferences → **Rancher**. Fill in _Rancher URL_, _login_ and _password_, then
 - For a directory account the login works as `DOMAIN\user` too, if your Rancher expects the domain prefix.
 - **Edit** changes a row's URL or login without minting a new id, so the stored password survives the correction. **Password** replaces the password. Both sync the row right away.
 - A second Rancher — or the same Rancher under a second account — is just another row.
+- **CA certificate file** is only for a Rancher served by an internal certificate authority: give it the path to a PEM file holding that root. Its certificates are trusted _in addition to_ the ones already trusted, so nothing that verified before stops verifying. Leave it empty and verification is exactly as strict as it was. Each row has its own, because configured instances are usually unrelated.
+
+## Certificate authorities
+
+By default the extension does what any HTTPS client does: it requires the server's certificate to chain to an authority the runtime already trusts, and it fails otherwise. If your Rancher sits behind a corporate CA, you have two ways to make it trusted.
+
+**Per Rancher (recommended).** Put the root — and the issuing CA if the server does not send the whole chain — in one PEM file and enter that path in the row's **CA certificate file**. A Windows export has to be converted first:
+
+```sh
+openssl x509 -inform der -in corporate-root.cer -out corporate-root.pem
+```
+
+This is extra trust, not a bypass: the file is added to the runtime's own roots, verification stays on, and the effect is limited to the one row it is set on. Note that a request made this way is issued directly rather than through an HTTP proxy configured for Freelens, so a Rancher reachable only via a proxy should use the machine-wide option below instead.
+
+**Machine-wide.** Two environment variables do the same thing for every instance, and both are read once when the process starts, so Freelens has to be restarted afterwards:
+
+```bat
+NODE_USE_SYSTEM_CA=1                      REM also trust the operating system's own store
+NODE_EXTRA_CA_CERTS=C:\path\corp-root.pem  REM also trust one specific file
+```
+
+On Windows, set them with `setx NODE_USE_SYSTEM_CA 1` and sign out and back in. Recent Electron releases consult the operating system store by default already, so check that before chasing a missing root: if a browser on the machine reaches the Rancher over HTTPS but Freelens does not, the difference is which store each one reads, not the network.
+
+**If the error is `CERT_HAS_EXPIRED`**, the chain the client was handed contains a certificate whose validity has already ended, and adding trust for a CA that is not in that chain will not help. When the issuer of the leaf is not your Rancher's CA but something like a filtering corporate proxy, it is that proxy's own root that has expired. `openssl s_client -connect <rancher-host>:443 -servername <rancher-host> -showcerts` prints the chain a machine is actually being given, so comparing it between a working and a failing machine says in a minute whether the problem is a missing root (fix it with either option above) or an expired one (only a renewed certificate fixes it).
+
+There is deliberately no "ignore certificate errors" option. The kubeconfigs this extension downloads carry a long-lived access key, and handing one to an unverified host is precisely what certificate verification exists to prevent.
 
 ## Multiple Ranchers
 
@@ -100,7 +126,7 @@ The login is kept in the plain config, not in the keychain: it is not a secret, 
 
 **`Cannot reach <url>` with `UND_ERR_CONNECT_TIMEOUT`** — almost always `http://` where Rancher speaks `https://`. Edit the row and use the HTTPS URL.
 
-**Certificate errors** — the extension verifies certificates through Electron, which uses the operating system trust store. For Rancher behind an internal CA, install that root CA into the system keychain (macOS: Keychain Access, or `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain <root-ca.pem>`). There is no "ignore certificate errors" option, on purpose.
+**Certificate errors** (`CERT_HAS_EXPIRED`, `UNABLE_TO_GET_ISSUER_CERT`, `self-signed certificate in certificate chain`) — the Rancher is served by a CA the runtime does not trust, most often a corporate one. Set the row's **CA certificate file** to a PEM holding that root, or set `NODE_USE_SYSTEM_CA=1` for the whole machine; see [Certificate authorities](#certificate-authorities). Note that `CERT_HAS_EXPIRED` can also mean the root in your own trust store really has expired, which neither option can fix — that certificate has to be renewed. There is no "ignore certificate errors" option, on purpose.
 
 **`Rancher rejected the credentials for user "…"`** — lists the providers it tried. If the list is empty, no auth provider on that instance accepts username/password. If your directory needs a domain, try `DOMAIN\user`.
 

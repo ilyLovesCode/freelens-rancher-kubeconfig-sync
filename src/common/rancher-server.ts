@@ -20,6 +20,16 @@ export interface RancherServer {
    * from a keychain per row would make the list render asynchronously.
    */
   username: string;
+  /**
+   * Path to a PEM file holding the certificate authorities that should be trusted
+   * *in addition* to the system's own for this one Rancher, for an instance behind
+   * an internal CA. Optional, and empty means "verify as usual".
+   *
+   * It belongs to the row rather than to the extension as a whole because the
+   * configured instances are unrelated to each other and may well be signed by
+   * different authorities.
+   */
+  caFile?: string;
 }
 
 /**
@@ -199,6 +209,22 @@ export function clusterUidSeed(serverId: string, clusterId: string): string {
  */
 export function kubeconfigFileName(serverId: string, clusterName: string): string {
   return `${safeFileNamePart(serverId)}--${safeFileNamePart(clusterName)}`;
+}
+
+/**
+ * Shortens a certificate path for the preferences row. Split by hand rather than
+ * through `path`, because this module is also bundled into the renderer.
+ */
+export function caFileLabel(path: string | undefined): string | undefined {
+  const trimmed = path?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const parts = trimmed.split(/[/\\]+/).filter(Boolean);
+
+  return parts.at(-1) ?? trimmed;
 }
 
 /** Renders the last-sync timestamp for the preferences list. */

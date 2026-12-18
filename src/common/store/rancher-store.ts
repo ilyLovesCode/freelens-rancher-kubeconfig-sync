@@ -60,8 +60,31 @@ export class RancherStore extends Common.Store.ExtensionStore<RancherStoreModel>
    * keyed by, so editing here must not mint a new one: the alternative, removing
    * the row and adding it again, silently costs the user their password.
    */
-  updateServer(serverId: string, patch: { url: string; username: string }): void {
-    this.servers = this.servers.map((server) => (server.id === serverId ? { ...server, ...patch } : server));
+  updateServer(serverId: string, patch: { url: string; username: string; caFile?: string }): void {
+    const { caFile, ...rest } = patch;
+
+    this.servers = this.servers.map((server) => {
+      if (server.id !== serverId) {
+        return server;
+      }
+
+      const updated: RancherServer = { ...server, ...rest };
+
+      // Only touched when the form actually carried the field, so a caller that
+      // knows nothing about it cannot clear it. Empty means "drop it", and the key
+      // goes away rather than lingering as an empty string in the saved config.
+      if (caFile !== undefined) {
+        const trimmed = caFile.trim();
+
+        if (trimmed) {
+          updated.caFile = trimmed;
+        } else {
+          delete updated.caFile;
+        }
+      }
+
+      return updated;
+    });
   }
 
   statusFor(serverId: string): RancherServerStatus | undefined {
